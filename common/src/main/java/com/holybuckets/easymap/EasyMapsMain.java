@@ -6,6 +6,7 @@ import com.holybuckets.easymap.config.EasyMapsConfig;
 import com.holybuckets.easymap.config.ModConfig;
 import com.holybuckets.easymap.core.MapChunkManager;
 import com.holybuckets.easymap.core.MapRevealerManager;
+import com.holybuckets.easymap.core.MobBiomeCartographyManager;
 import com.holybuckets.easymap.core.ParachuteManager;
 import com.holybuckets.easymap.core.StructureCartographyManager;
 import net.blay09.mods.balm.api.Balm;
@@ -46,6 +47,7 @@ public class EasyMapsMain {
         MapChunkManager.init(registrar);
         MapRevealerManager.init(registrar);
         StructureCartographyManager.init(registrar);
+        MobBiomeCartographyManager.init(registrar);
         ParachuteManager.init(registrar);
 
         //register local events

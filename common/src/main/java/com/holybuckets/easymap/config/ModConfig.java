@@ -33,6 +33,8 @@ public class ModConfig {
     private final Map<ResourceLocation, Structure> structureLocationMap = new HashMap<>();
     private final Map<ResourceLocation, Structure> largeStructures = new HashMap<>();
     private final Set<ResourceLocation> largeStructureIds = new HashSet<>();
+    private final Map<ResourceLocation, Integer> mobIcons = new HashMap<>();
+    private final Map<ResourceLocation, Integer> biomeIcons = new HashMap<>();
     private boolean largeStructuresLoaded = false;
 
     private Registry<Structure> structureRegistry;
@@ -110,6 +112,14 @@ public class ModConfig {
         return structureLoc == null ? null : revealableStructures.get(structureLoc);
     }
 
+    public Map<ResourceLocation, Integer> getMobIcons() {
+        return Collections.unmodifiableMap(mobIcons);
+    }
+
+    public Map<ResourceLocation, Integer> getBiomeIcons() {
+        return Collections.unmodifiableMap(biomeIcons);
+    }
+
     public boolean isCartographyStructure(ResourceLocation structureLoc) {
         return structureLoc != null && cartographyStructures.contains(structureLoc);
     }
@@ -148,6 +158,14 @@ public class ModConfig {
         largeStructures.clear();
         largeStructureIds.clear();
         largeStructuresLoaded = false;
+        mobIcons.clear();
+        biomeIcons.clear();
+
+        MinecraftServer server = GeneralConfig.getInstance().getServer();
+        if (server != null) {
+            hydrateRegistryIcons(activeConfig.mobIcons, server.registryAccess().registryOrThrow(Registries.ENTITY_TYPE), mobIcons, "mobIcons");
+            hydrateRegistryIcons(activeConfig.biomeIcons, server.registryAccess().registryOrThrow(Registries.BIOME), biomeIcons, "biomeIcons");
+        }
 
         Registry<Structure> registry = resolveStructureRegistry();
         this.structureRegistry = registry;
@@ -224,6 +242,35 @@ public class ModConfig {
         }
     }
 
+    private void hydrateRegistryIcons(@Nullable List<String> configured, Registry<?> registry,
+                                      Map<ResourceLocation, Integer> target, String configName)
+    {
+        if (configured == null) return;
+        for (String entry : configured)
+        {
+            if (entry == null || entry.isBlank()) continue;
+
+            EasyMapsAPI.StructureIcon parsed;
+            try {
+                parsed = EasyMapsAPI.parseStructureIcon(entry);
+            } catch (Exception e) {
+                LoggerProject.logWarning("016032", "Invalid entry in " + configName + ": '" + entry + "'. " + e.getMessage());
+                continue;
+            }
+
+            if (!registry.containsKey(parsed.structure())) {
+                LoggerProject.logWarning("016033",
+                    "'" + parsed.structure() + "' in " + configName + " is not in its registry, skipping");
+                continue;
+            }
+            target.put(parsed.structure(), parsed.iconId());
+        }
+
+        if (isDevMode()) {
+            LoggerProject.logDebug("016034", configName + ": " + target);
+        }
+    }
+
     private void hydrateLargeStructures(@Nullable List<String> configured, Registry<Structure> registry)
     {
         loadLargeStructureIds(configured);
@@ -274,6 +321,8 @@ public class ModConfig {
         structureLocationMap.clear();
         largeStructures.clear();
         largeStructureIds.clear();
+        mobIcons.clear();
+        biomeIcons.clear();
         INSTANCE = null;
     }
 

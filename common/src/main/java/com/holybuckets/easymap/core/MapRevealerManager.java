@@ -54,7 +54,7 @@ public class MapRevealerManager {
 
         StructureInfo info = event.getStructureInfo();
         if (info == null || info.getOrigin() == null) return;
-        if (!ModConfig.getInstance().isRevealable(info.getId())) return;
+        if (!isRevealable(info.getId())) return;
 
         for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
             ItemStack stack = player.getInventory().getItem(i);
@@ -78,9 +78,25 @@ public class MapRevealerManager {
         String id = revealId(info);
         MapIcons.markDiscovered(map, id);
         MapIcons.removeOtherDecorationsAt(map, data, origin, id);
-        Integer icon = ModConfig.getInstance().getStructureIcon(info.getId());
+        Integer icon = iconFor(info.getId());
         if (icon != null && MapIcons.addIconDecoration(map, origin, id, icon)) return true;
         return MapIcons.addMarkerDecoration(map, origin, id, MapDecoration.Type.RED_X);
+    }
+
+    private static boolean isRevealable(ResourceLocation loc) {
+        return ModConfig.getInstance().isRevealable(loc) || MobBiomeCartographyManager.isPseudoType(loc);
+    }
+
+    @Nullable
+    private static Integer iconFor(ResourceLocation loc) {
+        if (MobBiomeCartographyManager.isPseudoType(loc)) return MobBiomeCartographyManager.getIcon(loc);
+        return ModConfig.getInstance().getStructureIcon(loc);
+    }
+
+    private static Set<ResourceLocation> revealableTypes() {
+        Set<ResourceLocation> types = new HashSet<>(ModConfig.getInstance().getRevealableStructures());
+        types.addAll(MobBiomeCartographyManager.getPseudoTypes());
+        return types;
     }
 
     public static String revealId(StructureInfo info) {
@@ -213,7 +229,7 @@ public class MapRevealerManager {
         MapItemSavedData data = MapItem.getSavedData(map, level);
         if (data == null) return false;
 
-        Set<ResourceLocation> whitelist = ModConfig.getInstance().getRevealableStructures();
+        Set<ResourceLocation> whitelist = revealableTypes();
         if (whitelist.isEmpty()) return false;
 
         StructureAPI api = StructureAPI.get(level);
@@ -243,7 +259,7 @@ public class MapRevealerManager {
             String id = revealId(info);
             keep.add(id);
             MapIcons.removeOtherDecorationsAt(map, data, info.getOrigin(), id);
-            Integer icon = ModConfig.getInstance().getStructureIcon(loc);
+            Integer icon = iconFor(loc);
             if (icon == null || !MapIcons.addIconDecoration(map, info.getOrigin(), id, icon)) {
                 MapIcons.addMarkerDecoration(map, info.getOrigin(), id, MapDecoration.Type.RED_X);
             }

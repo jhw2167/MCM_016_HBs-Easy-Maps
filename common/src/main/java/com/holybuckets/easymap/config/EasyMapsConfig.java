@@ -45,6 +45,18 @@ public class EasyMapsConfig {
         "totw_modded:ocean_warm=14"
     ));
 
+    @Comment("Mobs seen within 64 blocks of a player mark their chunk on maps, as entity_id=icon_id with the same icon ids as revealableStructures. Omit =icon_id to use the vanilla red X")
+    @NestedType(String.class)
+    public List<String> mobIcons = new ArrayList<>(Arrays.asList(
+        "minecraft:slime"
+    ));
+
+    @Comment("Biomes marked on maps once discovered, as biome_id=icon_id with the same icon ids as revealableStructures. Omit =icon_id to use the vanilla red X")
+    @NestedType(String.class)
+    public List<String> biomeIcons = new ArrayList<>(Arrays.asList(
+        "minecraft:dripstone_caves"
+    ));
+
     @Comment("Maximum structure icons placed on a single map. Nearest to the map center win")
     public int maxIconsPerMap = 24;
 

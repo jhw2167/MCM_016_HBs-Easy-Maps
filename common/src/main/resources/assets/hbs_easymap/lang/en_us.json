@@ -1,14 +1,22 @@
 {
   "itemGroup.hbs_easymap": "HBs Easy Maps",
-
-  "hbs_easymaps.map_reveal.created": "Area Scouted!! The map will fill completely over time.",
-  "hbs_easymaps.map_reveal.recentered": "The map is redrawn for this region",
-  "hbs_easymaps.map_reveal.nothing": "Nothing new could be charted here",
-  "hbs_easymaps.map_reveal.rejected": "This map cannot be charted",
-  "hbs_easymaps.map_reveal.locked": "A locked map cannot be charted",
-  "hbs_easymaps.map_reveal.wrong_dimension": "This map belongs to another dimension",
-  "hbs_easymaps.map_reveal.no_section": "No survey exists for this region yet",
-  "hbs_easymaps.map_reveal.out_of_range": "This table lies outside the area this map covers",
-  "hbs_easymaps.map_reveal.complete": "The map is fully charted",
-  "hbs_easymaps.chunk_reveal_pending": "This map will fill in over time"
+  "hbs_easymap.map_reveal.created": "Area Scouted!! The map will fill completely over time.",
+  "hbs_easymap.map_reveal.recentered": "The map is redrawn for this region",
+  "hbs_easymap.map_reveal.rejected": "This map cannot be charted",
+  "hbs_easymap.map_reveal.rejected_height": "Not high enough to scout the area, climb higher!",
+  "hbs_easymap.map_reveal.rejected_scaled": "This map has already charted a different area!",
+  "hbs_easymap.map_reveal.rejected_same": "This map has already charted this area!",
+  "hbs_easymap.map_lore.center": "Centered at: %s,%s",
+  "hbs_easymap.map_reveal.locked": "A locked map cannot be charted",
+  "hbs_easymap.map_reveal.out_of_range": "Out of range! Use a fresh map.",
+  "structure.totw_modded.ocean": "Ocean Tower",
+  "structure.totw_modded.regular": "Tower",
+  "structure.totw_modded.desert": "Desert Tower",
+  "structure.totw_modded.ice": "Ice Tower",
+  "structure.totw_modded.derelict": "Derelict Tower",
+  "structure.totw_modded.derelict_grass": "Derelict Grass Tower",
+  "structure.totw_modded.jungle": "Jungle Tower",
+  "structure.totw_modded.badlands": "Badlands Tower",
+  "structure.totw_modded.ocean_warm": "Warm Ocean Tower",
+  "item.hbs_easymap.wheat_parachute": "Wheat Parachute"
 }

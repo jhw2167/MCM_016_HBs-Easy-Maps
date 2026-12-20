@@ -19,6 +19,7 @@ import com.holybuckets.foundation.event.custom.TickType;
 import com.holybuckets.foundation.model.ManagedChunkUtility;
 import com.holybuckets.easymap.Constants;
 import com.holybuckets.easymap.LoggerProject;
+import com.holybuckets.easymap.config.ModConfig;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.blay09.mods.balm.api.Balm;
@@ -28,6 +29,7 @@ import net.blay09.mods.balm.api.event.LevelLoadingEvent;
 import net.blay09.mods.balm.api.event.server.ServerStoppedEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -40,16 +42,22 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.saveddata.maps.MapIndex;
 import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class MapChunkManager {
 
@@ -58,10 +66,13 @@ public class MapChunkManager {
     public static final int REGION_SPAN = BLOCKS_PER_PIXEL * 128;
     public static final String TICKET_ID = "hbs_easymap_region";
     private static final String DATA_KEY = "regionMaps";
+    private static final int SUBMIT_BLOCK = 8;
 
     private static final Map<ServerLevel, LongSet> INITIALIZED_CHUNKS = new HashMap<>();
     private static final Map<Level, Map<ChunkPos, Integer>> REGIONS = new HashMap<>();
     private static final Map<String, Set<ChunkPos>> scoutedChunks = new HashMap<>();
+    private static final Map<ServerLevel, Set<ChunkPos>> SUBMITTED_PRIORITY_CHUNKS = new HashMap<>();
+    private static final Map<ServerLevel, Set<Integer>> RECENTLY_FILLED_MAPS = new ConcurrentHashMap<>();
 
     //** CONSTRUCTOR **/
     private MapChunkManager() {
@@ -133,6 +144,75 @@ public class MapChunkManager {
     }
 
 
+    public static int vanillaMapCenter(double block, byte scale) {
+        int span = 128 * (1 << scale);
+        return Mth.floor((block + 64.0D) / (double) span) * span + span / 2 - 64;
+    }
+
+    public static int ensureRegionMaps(ServerLevel level, int minX, int minZ, int maxX, int maxZ) {
+        if (level == null) return 0;
+        int ensured = 0;
+        int firstX = regionCenter(minX);
+        int firstZ = regionCenter(minZ);
+        int lastX = regionCenter(maxX);
+        int lastZ = regionCenter(maxZ);
+        for (int x = firstX; x <= lastX; x += REGION_SPAN) {
+            for (int z = firstZ; z <= lastZ; z += REGION_SPAN) {
+                if (getRegionMapId(level, x, z) != null) ensured++;
+            }
+        }
+        return ensured;
+    }
+
+    @Nullable
+    public static MapItemSavedData findRegionMap(ServerLevel level, int blockX, int blockZ) {
+        if (level == null) return null;
+        BlockPos center = nearestRegionCenter(blockX, blockZ);
+        Integer mapId = regions(level).get(new ChunkPos(center));
+        if (mapId == null) return null;
+        MapItemSavedData data = MapItem.getSavedData(mapId, level);
+        return isRegionMap(data, center, level.dimension()) ? data : null;
+    }
+
+    public static int hydrateFromRegionMaps(ServerLevel level, MapItemSavedData target) {
+        if (level == null || target == null || target.locked) return 0;
+        if (target.dimension != level.dimension()) return 0;
+
+        int targetBlocksPerPixel = 1 << target.scale;
+        int minX = target.centerX - 64 * targetBlocksPerPixel;
+        int minZ = target.centerZ - 64 * targetBlocksPerPixel;
+        Map<ChunkPos, MapItemSavedData> sources = new HashMap<>();
+        int copied = 0;
+
+        for (int pz = 0; pz < 128; pz++) {
+            for (int px = 0; px < 128; px++) {
+                if (target.colors[px + pz * 128] != 0) continue;
+
+                int blockX = minX + px * targetBlocksPerPixel + targetBlocksPerPixel / 2;
+                int blockZ = minZ + pz * targetBlocksPerPixel + targetBlocksPerPixel / 2;
+                ChunkPos key = new ChunkPos(nearestRegionCenter(blockX, blockZ));
+                MapItemSavedData source;
+                if (sources.containsKey(key)) {
+                    source = sources.get(key);
+                } else {
+                    source = findRegionMap(level, blockX, blockZ);
+                    sources.put(key, source);
+                }
+                if (source == null || source == target) continue;
+
+                int sx = Math.floorDiv(blockX - (source.centerX - 64 * BLOCKS_PER_PIXEL), BLOCKS_PER_PIXEL);
+                int sz = Math.floorDiv(blockZ - (source.centerZ - 64 * BLOCKS_PER_PIXEL), BLOCKS_PER_PIXEL);
+                if (sx < 0 || sx > 127 || sz < 0 || sz > 127) continue;
+
+                byte color = source.colors[sx + sz * 128];
+                if (color == 0) continue;
+                target.setColor(px, pz, color);
+                copied++;
+            }
+        }
+        return copied;
+    }
+
     @Nullable
     public static MapItemSavedData getRegionMap(ServerLevel level, int blockX, int blockZ) {
         Integer mapId = getRegionMapId(level, blockX, blockZ);
@@ -146,6 +226,7 @@ public class MapChunkManager {
         //reg.registerOnLevelLoad(MapChunkManager::onLevelLoad, EventPriority.Lowest);
         reg.registerOnChunkLoad(MapChunkManager::handleChunkLoad);
         reg.registerOnServerTick(TickType.ON_120_TICKS, MapChunkManager::on120Ticks);
+        reg.registerOnServerTick(TickType.ON_6000_TICKS, MapChunkManager::on6000TicksEnsurePriorityChunksLoaded);
         reg.registerOnServerStopped(MapChunkManager::onServerStopped);
 
         reg.registerOnPlayerMatchesItem(MapChunkManager::playerHasMap, MapChunkManager::onPlayerHasItem);
@@ -159,23 +240,32 @@ public class MapChunkManager {
     private static void handleChunkLoad(ChunkLoadingEvent.Load event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         ChunkAccess chunk = event.getChunk();
-        if (chunk == null) return;
-        if(INITIALIZED_CHUNKS.get(level)==null) return;
-        if(INITIALIZED_CHUNKS.get(level).contains(HBUtil.ChunkUtil.getChunkPos1DMap(chunk.getPos()) )) return;
+        if (!(chunk instanceof LevelChunk)) return;
+        LongSet initialized = INITIALIZED_CHUNKS.get(level);
+        if (initialized == null) return;
+        long chunkKey = HBUtil.ChunkUtil.getChunkPos1DMap(chunk.getPos());
+        if (initialized.contains(chunkKey)) return;
 
-        INITIALIZED_CHUNKS.get(level).add(HBUtil.ChunkUtil.getChunkPos1DMap(chunk.getPos()));
         int blockX = chunk.getPos().getMinBlockX();
         int blockZ = chunk.getPos().getMinBlockZ();
 
-        MapItemSavedData data = getRegionMap(level, blockX, blockZ);
+        Integer mapId = getRegionMapId(level, blockX, blockZ);
+        MapItemSavedData data = (mapId == null) ? null : MapItem.getSavedData(mapId, level);
         if (data == null) return;
 
         int px = Math.floorDiv(blockX, BLOCKS_PER_PIXEL) - (Math.floorDiv(data.centerX, BLOCKS_PER_PIXEL) - 64);
         int pz = Math.floorDiv(blockZ, BLOCKS_PER_PIXEL) - (Math.floorDiv(data.centerZ, BLOCKS_PER_PIXEL) - 64);
-        if (px < 0 || px > 127 || pz < 0 || pz > 127) return;
-        if (data.colors[px + pz * 128] != 0) return;
+        if (px < 0 || px > 127 || pz < 0 || pz > 127) {
+            initialized.add(chunkKey);
+            return;
+        }
 
-        capturePixel(level, chunk, data, px, pz, blockX, blockZ);
+        int pixel = px + pz * 128;
+        if (data.colors[pixel] == 0) {
+            capturePixel(level, chunk, data, px, pz, blockX, blockZ);
+            if (data.colors[pixel] != 0) markMapFilled(level, mapId);
+        }
+        if (data.colors[pixel] != 0) initialized.add(chunkKey);
     }
 
     //playerhasMap, checkMap, updateMap, markDirty, updateColors
@@ -195,32 +285,117 @@ public class MapChunkManager {
             if (player instanceof ServerPlayer p)
                 refreshHeldMaps(p, PLAYERS_HAVE_MAP.get(player));
         }
+
+        revealStructuresOnFilledMaps();
+    }
+
+    private static void markMapFilled(ServerLevel level, int mapId) {
+        RECENTLY_FILLED_MAPS.computeIfAbsent(level, k -> ConcurrentHashMap.newKeySet()).add(mapId);
+    }
+
+    private static void revealStructuresOnFilledMaps() {
+        if (RECENTLY_FILLED_MAPS.isEmpty()) return;
+
+        for (ServerPlayer player : HBUtil.PlayerUtil.getAllPlayers()) {
+            if (player == null || !(player.level() instanceof ServerLevel level)) continue;
+            Set<Integer> filled = RECENTLY_FILLED_MAPS.get(level);
+            if (filled == null || filled.isEmpty()) continue;
+
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                ItemStack stack = player.getInventory().getItem(i);
+                if (!MapRevealerManager.isFilledMap(stack)) continue;
+                Integer id = MapItem.getMapId(stack);
+                if (id == null || !filled.contains(id)) continue;
+                MapRevealerManager.revealStructures(level, stack);
+            }
+        }
+
+        RECENTLY_FILLED_MAPS.clear();
     }
 
     private static void onLevelLoad(LevelLoadingEvent.Load event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
-        LongSet initialized = ManagedChunkUtility.getInstance(level).getInitializedChunks();
+        INITIALIZED_CHUNKS.computeIfAbsent(level, k -> new LongOpenHashSet());
+        registerExistingRegionMaps(level);
+    }
 
-        //Load all possible Maps
-        INITIALIZED_CHUNKS.computeIfAbsent(level, k -> new LongOpenHashSet()).addAll(initialized);
-        MapIndex indices = level.getDataStorage().get(MapIndex::load, "idcounts");
-        if(indices==null) return;
-        CompoundTag retriever = new CompoundTag();
-        indices.save(retriever);
+    private static void registerExistingRegionMaps(ServerLevel level) {
+        ServerLevel overworld = level.getServer().overworld();
+        MapIndex index = overworld.getDataStorage().get(MapIndex::load, "idcounts");
+        if (index == null) return;
 
-        for(String k : retriever.getAllKeys()) {
-            int i = retriever.getInt(k);
-            MapItemSavedData data = level.getMapData("map_" + i);
-            if(isRegionMap(data, nearestRegionCenter(data.centerX,data.centerZ),level.dimension())) {
-                ChunkPos key = new ChunkPos(new BlockPos(data.centerX,0,data.centerZ));
-                regions(level).put(key,i);
-            }
+        CompoundTag counts = index.save(new CompoundTag());
+        if (!counts.contains("map", Tag.TAG_ANY_NUMERIC)) return;
+        int lastId = counts.getInt("map");
+
+        int found = 0;
+        for (int id = 0; id <= lastId; id++) {
+            MapItemSavedData data = level.getMapData(MapItem.makeKey(id));
+            if (data == null || data.dimension != level.dimension()) continue;
+            BlockPos center = nearestRegionCenter(data.centerX, data.centerZ);
+            boolean regionMap = isRegionMap(data, center, level.dimension());
+            logStoredMap(id, data, regionMap);
+            if (!regionMap) continue;
+            if (regions(level).putIfAbsent(new ChunkPos(center), id) == null) found++;
         }
+        LoggerProject.logInfo("016025", "Registered " + found + " region maps for " + level.dimension().location()
+            + " from " + (lastId + 1) + " map ids");
+    }
+
+    private static void logStoredMap(int id, MapItemSavedData data, boolean regionMap) {
+        int halfSpan = 64 * (1 << data.scale);
+        int minX = data.centerX - halfSpan;
+        int minZ = data.centerZ - halfSpan;
+        int maxX = data.centerX + halfSpan - 1;
+        int maxZ = data.centerZ + halfSpan - 1;
+
+        int filled = 0;
+        for (byte color : data.colors) {
+            if (color != 0) filled++;
+        }
+        double percent = filled * 100.0D / data.colors.length;
+
+        LoggerProject.logInfo("016027", String.format("Stored map %d (%s, scale %d%s): blocks %d,%d to %d,%d, %d/%d pixels filled (%.1f%%)",
+            id, data.dimension.location(), data.scale, regionMap ? ", region map" : "",
+            minX, minZ, maxX, maxZ, filled, data.colors.length, percent));
     }
 
     private static void onServerStopped(ServerStoppedEvent event) {
         REGIONS.clear();
         scoutedChunks.clear();
+        SUBMITTED_PRIORITY_CHUNKS.clear();
+        RECENTLY_FILLED_MAPS.clear();
+    }
+
+    private static void trackPriorityChunk(ServerLevel level, ChunkPos pos) {
+        SUBMITTED_PRIORITY_CHUNKS.computeIfAbsent(level, k -> new LinkedHashSet<>()).add(pos);
+    }
+
+    private static void on6000TicksEnsurePriorityChunksLoaded(ServerTickEvent event) {
+        Iterator<Map.Entry<ServerLevel, Set<ChunkPos>>> it = SUBMITTED_PRIORITY_CHUNKS.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<ServerLevel, Set<ChunkPos>> entry = it.next();
+            ServerLevel level = entry.getKey();
+            ManagedChunkUtility util = ManagedChunkUtility.getInstance(level);
+            if (util == null) {
+                it.remove();
+                continue;
+            }
+
+            int before = entry.getValue().size();
+            entry.getValue().removeIf(pos -> util.isChunkInitialized(pos));
+            int trimmed = before - entry.getValue().size();
+            if (entry.getValue().isEmpty()) {
+                it.remove();
+                LoggerProject.logDebug("016031", "All " + before + " priority chunks initialized for " + level.dimension().location());
+                continue;
+            }
+
+            List<ChunkPos> pending = new ArrayList<>(entry.getValue());
+            ChunkExplorerManager.submitPriorityChunks(level, pending);
+            LoggerProject.logDebug("016030", "Trimmed " + trimmed + " initialized priority chunks and resubmitted "
+                + pending.size() + " uninitialized priority chunks for " + level.dimension().location());
+        }
     }
 
 
@@ -234,22 +409,43 @@ public class MapChunkManager {
         ChunkExplorerManager.submitPriorityChunk(level, new ChunkPos(center.x, center.z));
     }
 
+    public static void preloadRegion(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null) return;
+        submitRegionChunks(level, getRegionMap(level, pos.getX(), pos.getZ()));
+    }
+
     public static void submitRegionChunks(ServerLevel level, MapItemSavedData data) {
         if (level == null || data == null) return;
 
-        ManagedChunkUtility util = ManagedChunkUtility.getInstance(level);
-        int mapChunkRadius = REGION_SPAN / 2;
-        ChunkPos origin = HBUtil.ChunkUtil.getChunkPos(new BlockPos(data.centerX, 0, data.centerZ));
+        int minChunkX = Math.floorDiv(data.centerX, BLOCKS_PER_PIXEL) - 64;
+        int minChunkZ = Math.floorDiv(data.centerZ, BLOCKS_PER_PIXEL) - 64;
+        int submitted = 0;
 
-        //iterate over x and z to size mapChunkRadius
-        for (int dx = -mapChunkRadius; dx <= mapChunkRadius; dx += 8) {
-            for (int dz = -mapChunkRadius; dz <= mapChunkRadius; dz += 8) {
-                int cx = origin.x + dx;
-                int cz = origin.z + dz;
-                if (util.isChunkInitialized(cx, cz)) continue;
-                ChunkExplorerManager.submitPriorityChunk(level, new ChunkPos(cx, cz));
+        for (int bx = 0; bx < 128; bx += SUBMIT_BLOCK) {
+            for (int bz = 0; bz < 128; bz += SUBMIT_BLOCK) {
+                if (!hasEmptyPixel(data, bx, bz)) continue;
+                int cx = minChunkX + bx + SUBMIT_BLOCK / 2;
+                int cz = minChunkZ + bz + SUBMIT_BLOCK / 2;
+                ChunkPos pos = new ChunkPos(cx, cz);
+                ChunkExplorerManager.submitPriorityChunk(level, pos);
+                trackPriorityChunk(level, pos);
+                submitted++;
             }
         }
+
+        if (ModConfig.isDevMode()) {
+            LoggerProject.logDebug("016026", "Submitted " + submitted + " chunk groups for region map centered "
+                + data.centerX + ", " + data.centerZ);
+        }
+    }
+
+    private static boolean hasEmptyPixel(MapItemSavedData data, int startX, int startZ) {
+        for (int x = startX; x < startX + SUBMIT_BLOCK; x++) {
+            for (int z = startZ; z < startZ + SUBMIT_BLOCK; z++) {
+                if (data.colors[x + z * 128] == 0) return true;
+            }
+        }
+        return false;
 
     }
 

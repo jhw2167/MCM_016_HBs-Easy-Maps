@@ -4,6 +4,7 @@ import com.holybuckets.foundation.GeneralConfig;
 import com.holybuckets.foundation.HBUtil;
 import com.holybuckets.foundation.event.EventRegistrar;
 import com.holybuckets.easymap.LoggerProject;
+import com.holybuckets.easymap.api.EasyMapsAPI;
 import net.blay09.mods.balm.api.Balm;
 import net.blay09.mods.balm.api.event.EventPriority;
 import net.blay09.mods.balm.api.event.server.ServerStartingEvent;
@@ -18,13 +19,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.levelgen.structure.Structure;
 
 import javax.annotation.Nullable;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 public class ModConfig {
 
@@ -33,9 +28,12 @@ public class ModConfig {
 
     private static ModConfig INSTANCE;
 
-    private final Set<ResourceLocation> revealableStructures = new HashSet<>();
-    private final Set<Structure> revealableStructureObjects = new HashSet<>();
-    private final Map<Structure, ResourceLocation> structureToLocationMap = new HashMap<>();
+    private final Set<ResourceLocation> cartographyStructures = new HashSet<>();
+    private final Map<ResourceLocation, Integer> revealableStructures = new HashMap<>();
+    private final Map<ResourceLocation, Structure> structureLocationMap = new HashMap<>();
+    private final Map<ResourceLocation, Structure> largeStructures = new HashMap<>();
+    private final Set<ResourceLocation> largeStructureIds = new HashSet<>();
+    private boolean largeStructuresLoaded = false;
 
     private Registry<Structure> structureRegistry;
     private boolean hydrated = false;
@@ -70,6 +68,10 @@ public class ModConfig {
         return getBalmConfig().devMode;
     }
 
+    public static int getMinBlockHeightCartographyScout() {
+        return getBalmConfig().minBlockHeightCartographyScout;
+    }
+
     public static int getMaxIconsPerMap() {
         return Math.max(0, getBalmConfig().maxIconsPerMap);
     }
@@ -92,59 +94,60 @@ public class ModConfig {
     }
 
     public Set<ResourceLocation> getRevealableStructures() {
-        return Collections.unmodifiableSet(revealableStructures);
+        return Collections.unmodifiableSet(revealableStructures.keySet());
     }
 
-    public Set<Structure> getRevealableStructureObjects() {
-        return Collections.unmodifiableSet(revealableStructureObjects);
+    public Collection<Structure> getRevealableStructureObjects() {
+        return Collections.unmodifiableCollection(this.structureLocationMap.values());
+    }
+
+    public Set<ResourceLocation> getCartographyStructures() {
+        return Collections.unmodifiableSet(cartographyStructures);
+    }
+
+    @Nullable
+    public Integer getStructureIcon(ResourceLocation structureLoc) {
+        return structureLoc == null ? null : revealableStructures.get(structureLoc);
+    }
+
+    public boolean isCartographyStructure(ResourceLocation structureLoc) {
+        return structureLoc != null && cartographyStructures.contains(structureLoc);
     }
 
     public boolean isRevealable(ResourceLocation structureLoc) {
-        return structureLoc != null && revealableStructures.contains(structureLoc);
+        return structureLoc != null && revealableStructures.containsKey(structureLoc);
     }
 
-    public ResourceLocation getStructureLoc(Structure structure) {
-        return structureToLocationMap.get(structure);
+    public boolean isLargeStructure(ResourceLocation structureLoc) {
+        if (structureLoc == null) return false;
+        if (!largeStructuresLoaded) loadLargeStructureIds(getBalmConfig().largeStructures);
+        return largeStructureIds.contains(structureLoc);
     }
+
+    public Collection<Structure> getLargeStructureObjects() {
+        return Collections.unmodifiableCollection(largeStructures.values());
+    }
+
 
     @Nullable
     public Registry<Structure> getStructureRegistry() {
         return structureRegistry;
     }
 
-    @Nullable
-    public Holder<Structure> getHolder(ResourceLocation loc) {
-        if (loc == null || structureRegistry == null) return null;
-        return structureRegistry.getHolder(ResourceKey.create(Registries.STRUCTURE, loc)).orElse(null);
-    }
 
-    @Nullable
-    public HolderSet<Structure> getRevealableHolderSet() {
-        if (structureRegistry == null || revealableStructures.isEmpty()) return null;
-        List<Holder<Structure>> holders = new ArrayList<>(revealableStructures.size());
-        for (ResourceLocation loc : revealableStructures) {
-            Holder<Structure> holder = getHolder(loc);
-            if (holder != null) holders.add(holder);
-        }
-        return holders.isEmpty() ? null : HolderSet.direct(holders);
-    }
-
-    public void reload() {
-        hydrate(getBalmConfig());
-    }
 
     private void onBeforeServerStarted() {
         hydrate(getBalmConfig());
-        LoggerProject.logInfo("016001",
-            "Easy Maps revealable structures hydrated: " + revealableStructures.size()
-            + " of " + getBalmConfig().revealableStructures.size() + " configured");
     }
 
     private void hydrate(EasyMapsConfig activeConfig) {
         hydrated = false;
         revealableStructures.clear();
-        revealableStructureObjects.clear();
-        structureToLocationMap.clear();
+        cartographyStructures.clear();
+        structureLocationMap.clear();
+        largeStructures.clear();
+        largeStructureIds.clear();
+        largeStructuresLoaded = false;
 
         Registry<Structure> registry = resolveStructureRegistry();
         this.structureRegistry = registry;
@@ -154,9 +157,18 @@ public class ModConfig {
             return;
         }
 
-        List<String> configured = activeConfig.revealableStructures;
-        if (configured == null) return;
+        hydrateCartographyStructures(activeConfig.cartographyStructures, registry);
+        hydrateStructureIcons(activeConfig.revealableStructures, registry);
+        hydrateLargeStructures(activeConfig.largeStructures, registry);
+        hydrated = true;
 
+        if (isDevMode()) {
+            LoggerProject.logDebug("016005", "Revealable structures: " + revealableStructures);
+        }
+    }
+
+    private void hydrateCartographyStructures(@Nullable Set<String> configured, Registry<Structure> registry) {
+        if (configured == null) return;
         for (String structId : configured) {
             if (structId == null || structId.isBlank()) continue;
 
@@ -164,29 +176,82 @@ public class ModConfig {
             try {
                 loc = HBUtil.LOC(structId.trim());
             } catch (Exception e) {
-                LoggerProject.logWarning("016003",
-                    "Invalid structure id in revealableStructures: '" + structId + "'. " + e.getMessage());
+                LoggerProject.logWarning("016007",
+                    "Invalid structure id in cartographyStructures: '" + structId + "'. " + e.getMessage());
                 continue;
             }
 
             if (!registry.containsKey(loc)) {
+                LoggerProject.logWarning("016008",
+                    "Structure '" + loc + "' in cartographyStructures is not in the structure registry, skipping");
+                continue;
+            }
+            cartographyStructures.add(loc);
+        }
+
+        if (isDevMode()) {
+            LoggerProject.logDebug("016009", "Cartography structures: " + cartographyStructures);
+        }
+    }
+
+    private void hydrateStructureIcons(@Nullable List<String> configured, Registry<Structure> registry)
+    {
+        if (configured == null) return;
+
+        for(String entry : configured)
+        {
+            if (entry == null || entry.isBlank()) continue;
+
+            ResourceLocation loc;
+            Integer index;
+            try {
+                EasyMapsAPI.StructureIcon parsed = EasyMapsAPI.parseStructureIcon(entry);
+                loc = parsed.structure();
+                index = parsed.iconId();
+            } catch (Exception e) {
+                LoggerProject.logWarning("016010", "Invalid entry in revealableStructures: '" + entry + "'. " + e.getMessage());
+                continue;
+            }
+
+            Structure structure = registry.get(loc);
+            if (structure == null) {
                 LoggerProject.logWarning("016004",
                     "Structure '" + loc + "' in revealableStructures is not in the structure registry, skipping");
                 continue;
             }
-
-            revealableStructures.add(loc);
-            Structure structure = registry.get(loc);
-            if (structure != null) {
-                revealableStructureObjects.add(structure);
-                structureToLocationMap.put(structure, loc);
-            }
+            revealableStructures.put(loc, index);
+            structureLocationMap.put(loc, structure);
         }
+    }
 
-        hydrated = true;
+    private void hydrateLargeStructures(@Nullable List<String> configured, Registry<Structure> registry)
+    {
+        loadLargeStructureIds(configured);
+        Iterator<ResourceLocation> it = largeStructureIds.iterator();
+        while (it.hasNext()) {
+            ResourceLocation loc = it.next();
+            Structure structure = registry.get(loc);
+            if (structure == null) {
+                if (isDevMode()) LoggerProject.logDebug("016011", "Structure '" + loc + "' in largeStructures is not in the structure registry, skipping");
+                it.remove();
+                continue;
+            }
+            largeStructures.put(loc, structure);
+        }
+    }
 
-        if (isDevMode()) {
-            LoggerProject.logDebug("016005", "Revealable structures: " + revealableStructures);
+    private void loadLargeStructureIds(@Nullable List<String> configured)
+    {
+        largeStructureIds.clear();
+        largeStructuresLoaded = true;
+        if (configured == null) return;
+        for (String structId : configured) {
+            if (structId == null || structId.isBlank()) continue;
+            try {
+                largeStructureIds.add(HBUtil.LOC(structId.trim()));
+            } catch (Exception e) {
+                LoggerProject.logWarning("016012", "Invalid structure id in largeStructures: '" + structId + "'. " + e.getMessage());
+            }
         }
     }
 
@@ -204,9 +269,11 @@ public class ModConfig {
 
     private void onServerStopped() {
         structureRegistry = null;
+        cartographyStructures.clear();
         revealableStructures.clear();
-        revealableStructureObjects.clear();
-        structureToLocationMap.clear();
+        structureLocationMap.clear();
+        largeStructures.clear();
+        largeStructureIds.clear();
         INSTANCE = null;
     }
 

@@ -12,6 +12,7 @@ public class CommonClassClient {
         ClientEventRegistrar registrar = ClientEventRegistrar.getInstance();
         Balm.getConfig().registerConfig(EasyMapsClientConfig.class);
         MapOverlayClient.init(registrar);
+        ParachuteRenderer.init(registrar);
         ClientBalmEventRegister.registerEvents();
         //ModItems.clientInitialize();
     }

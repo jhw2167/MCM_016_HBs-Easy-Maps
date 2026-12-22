@@ -51,7 +51,7 @@ public class EasyMapsConfig {
         "minecraft:slime"
     ));
 
-    @Comment("Biomes marked on maps once discovered, as biome_id=icon_id with the same icon ids as revealableStructures. Omit =icon_id to use the vanilla red X")
+    @Comment("Biomes marked on maps once a player has been within 32 blocks, as biome_id=icon_id with the same icon ids as revealableStructures. Omit =icon_id to use the vanilla red X")
     @NestedType(String.class)
     public List<String> biomeIcons = new ArrayList<>(Arrays.asList(
         "minecraft:dripstone_caves"

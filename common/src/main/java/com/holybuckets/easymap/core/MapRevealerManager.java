@@ -84,7 +84,7 @@ public class MapRevealerManager {
     }
 
     private static boolean isRevealable(ResourceLocation loc) {
-        return ModConfig.getInstance().isRevealable(loc) || MobBiomeCartographyManager.isPseudoType(loc);
+        return ModConfig.getInstance().isRevealable(loc) || MobBiomeCartographyManager.isMobType(loc);
     }
 
     @Nullable
@@ -95,7 +95,7 @@ public class MapRevealerManager {
 
     private static Set<ResourceLocation> revealableTypes() {
         Set<ResourceLocation> types = new HashSet<>(ModConfig.getInstance().getRevealableStructures());
-        types.addAll(MobBiomeCartographyManager.getPseudoTypes());
+        types.addAll(MobBiomeCartographyManager.getMobPseudoTypes());
         return types;
     }
 
@@ -163,7 +163,7 @@ public class MapRevealerManager {
 
         result.getOrCreateTag().putInt(TAG_MAP, mapId);
         MapChunkManager.submitRegionChunks(level, MapItem.getSavedData(result, level));
-        revealStructures(level, result);
+        revealStructures(level, player, result);
         MapCenterLore.applyCenterLore(level, result);
         MapStructureLore.applyStructureLore(level, result);
 
@@ -186,7 +186,7 @@ public class MapRevealerManager {
         result.setCount(1);
         result.getOrCreateTag().putInt(TAG_MAP, mapId);
         MapChunkManager.submitRegionChunks(level, mapData);
-        revealStructures(level, result);
+        revealStructures(level, player, result);
         MapCenterLore.applyCenterLore(level, result);
         MapStructureLore.applyStructureLore(level, result);
         return result;
@@ -225,12 +225,12 @@ public class MapRevealerManager {
         return false;
     }
 
-    public static boolean revealStructures(ServerLevel level, ItemStack map) {
+    public static boolean revealStructures(ServerLevel level, @Nullable ServerPlayer player, ItemStack map) {
         MapItemSavedData data = MapItem.getSavedData(map, level);
-        if (data == null) return false;
+        if (data == null || data.dimension != level.dimension()) return false;
 
+        if (player != null) ProximityMarkerManager.revealVisited(level, player, map);
         Set<ResourceLocation> whitelist = revealableTypes();
-        if (whitelist.isEmpty()) return false;
 
         StructureAPI api = StructureAPI.get(level);
         if (api == null) return false;
@@ -240,7 +240,7 @@ public class MapRevealerManager {
         int max = ModConfig.getMaxIconsPerMap();
 
         List<StructureInfo> candidates = api.nearestStructuresOfTypes(center, whitelist, max * 4);
-        if (candidates == null || candidates.isEmpty()) return false;
+        if (candidates == null) return false;
 
         List<StructureInfo> inBounds = new ArrayList<>();
         for (StructureInfo info : candidates) {
@@ -249,7 +249,6 @@ public class MapRevealerManager {
             if (Math.abs(info.getOrigin().getZ() - data.centerZ) > halfSpan) continue;
             inBounds.add(info);
         }
-        if (inBounds.isEmpty()) return false;
 
         inBounds.sort(Comparator.comparingDouble(i -> i.getOrigin().distSqr(center)));
         Set<String> keep = new HashSet<>();

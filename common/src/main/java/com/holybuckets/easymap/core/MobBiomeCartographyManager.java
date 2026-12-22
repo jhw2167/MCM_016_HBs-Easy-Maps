@@ -15,6 +15,7 @@ import com.holybuckets.foundation.structure.StructureInfo;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.blay09.mods.balm.api.event.EventPriority;
+import net.blay09.mods.balm.api.event.server.ServerStartedEvent;
 import net.blay09.mods.balm.api.event.server.ServerStartingEvent;
 import net.blay09.mods.balm.api.event.server.ServerStoppedEvent;
 import net.minecraft.core.BlockPos;
@@ -31,6 +32,7 @@ import net.minecraft.world.level.Level;
 import javax.annotation.Nullable;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -38,6 +40,8 @@ public class MobBiomeCartographyManager {
 
     public static final int MOB_CHUNK_RADIUS = 8;
     public static final int BIOME_CHUNK_RADIUS = 16;
+    public static final int CAVE_BIOME_Y = 32;
+    public static final int SURFACE_BIOME_Y = 64;
     public static final String MOB_SUFFIX = "_chunk";
 
     private static final Map<ResourceLocation, ResourceLocation> mobTypes = new HashMap<>();
@@ -51,6 +55,7 @@ public class MobBiomeCartographyManager {
 
     public static void init(EventRegistrar reg) {
         reg.registerOnBeforeServerStarted(MobBiomeCartographyManager::onServerStarting, EventPriority.Low);
+        reg.registerOnServerStarted(MobBiomeCartographyManager::onServerStarted);
         reg.registerOnServerTick(TickType.ON_20_TICKS, MobBiomeCartographyManager::on20Ticks);
         reg.registerOnServerTick(TickType.ON_6000_TICKS, MobBiomeCartographyManager::on6000Ticks);
         reg.registerOnServerStopped(MobBiomeCartographyManager::onServerStopped);
@@ -60,13 +65,29 @@ public class MobBiomeCartographyManager {
         return loc != null && pseudoIcons.containsKey(loc);
     }
 
+    public static boolean isMobType(ResourceLocation loc) {
+        return loc != null && mobTypes.containsValue(loc);
+    }
+
+    public static boolean isBiomeType(ResourceLocation loc) {
+        return loc != null && biomeTypes.containsValue(loc);
+    }
+
+    public static boolean isCaveBiome(ResourceLocation loc) {
+        return loc != null && (loc.getPath().contains("cave") || loc.getPath().contains("deep_dark"));
+    }
+
+    private static int getBiomeY(ResourceLocation loc) {
+        return isCaveBiome(loc) ? CAVE_BIOME_Y : SURFACE_BIOME_Y;
+    }
+
     @Nullable
     public static Integer getIcon(ResourceLocation loc) {
         return loc == null ? null : pseudoIcons.get(loc);
     }
 
-    public static Set<ResourceLocation> getPseudoTypes() {
-        return Collections.unmodifiableSet(pseudoIcons.keySet());
+    public static Set<ResourceLocation> getMobPseudoTypes() {
+        return Collections.unmodifiableSet(new HashSet<>(mobTypes.values()));
     }
 
     public static ResourceLocation toMobPseudoId(ResourceLocation mob) {
@@ -90,6 +111,26 @@ public class MobBiomeCartographyManager {
         config.getBiomeIcons().forEach((biome, icon) -> registerType(biomeTypes, biome, toBiomePseudoId(biome), icon));
         if (ModConfig.isDevMode()) {
             LoggerProject.logDebug("016035", "Mob and biome map types: " + pseudoIcons);
+        }
+    }
+
+    private static void onServerStarted(ServerStartedEvent event) {
+        for (ServerLevel level : event.getServer().getAllLevels()) {
+            alignBiomeHeights(level);
+        }
+    }
+
+    private static void alignBiomeHeights(ServerLevel level) {
+        StructureAPI api = StructureAPI.get(level);
+        if (api == null) return;
+        for (ResourceLocation type : biomeTypes.values()) {
+            int y = getBiomeY(type);
+            for (StructureInfo info : api.structuresOfType(type)) {
+                BlockPos origin = info.getOrigin();
+                if (origin == null || origin.getY() == y) continue;
+                api.removePseudoStructure(origin);
+                api.addPseudoStructure(type, origin.atY(y));
+            }
         }
     }
 
@@ -146,7 +187,7 @@ public class MobBiomeCartographyManager {
             for (BiomeInfo info : biomes.getBiomesByType(entry.getKey())) {
                 BlockPos sample = info.getSamplePos();
                 if (sample == null || !processed.add(sample.asLong())) continue;
-                BlockPos pos = new ChunkPos(sample).getMiddleBlockPosition(sample.getY());
+                BlockPos pos = new ChunkPos(sample).getMiddleBlockPosition(getBiomeY(entry.getValue()));
                 tryAddPseudoStructure(level, entry.getValue(), pos, BIOME_CHUNK_RADIUS);
             }
         }

@@ -306,7 +306,7 @@ public class MapChunkManager {
                 if (!MapRevealerManager.isFilledMap(stack)) continue;
                 Integer id = MapItem.getMapId(stack);
                 if (id == null || !filled.contains(id)) continue;
-                MapRevealerManager.revealStructures(level, stack);
+                MapRevealerManager.revealStructures(level, player, stack);
             }
         }
 
@@ -456,7 +456,7 @@ public class MapChunkManager {
         if (!isScouted(player, mapCenterChunk(data))) return 0;
         data.tickCarriedBy(player, map);
         markMapFullyDirty(MapItem.getMapId(map), data, player);
-        MapRevealerManager.revealStructures( (ServerLevel) player.level(), map);
+        MapRevealerManager.revealStructures((ServerLevel) player.level(), player, map);
         return 1;
     }
 
